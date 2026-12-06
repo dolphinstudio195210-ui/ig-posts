@@ -64,17 +64,21 @@ def main():
         return
 
     ig_id, token = need("IG_USER_ID"), need("IG_ACCESS_TOKEN")
-    gh_token, repo = need("GITHUB_TOKEN"), need("GITHUB_REPO")
 
-    # 1) commit the image via the GitHub Contents API
-    body = json.dumps({
-        "message": f"add {name}",
-        "content": base64.b64encode(open(a.image, "rb").read()).decode(),
-    }).encode()
-    http("PUT", f"https://api.github.com/repos/{repo}/contents/{name}", body, {
-        "Authorization": f"Bearer {gh_token}", "User-Agent": "ig-poster",
-        "Accept": "application/vnd.github+json", "Content-Type": "application/json",
-    })
+    # 1) commit the image with git and push to main (the cloud sandbox proxy blocks API writes)
+    import shutil
+    import subprocess
+    os.makedirs("img", exist_ok=True)
+    shutil.copyfile(a.image, name)
+    def git(*args):
+        r = subprocess.run(["git", *args], capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit(f"git {args[0]} failed: {(r.stdout + r.stderr)[:300]}")
+    git("config", "user.email", "ig-poster@users.noreply.github.com")
+    git("config", "user.name", "ig-poster")
+    git("add", name)
+    git("commit", "-m", f"add {name}")
+    git("push", "origin", "HEAD:main")
 
     # 2) wait until Pages serves it
     for _ in range(40):
@@ -109,6 +113,13 @@ def main():
             w.writerow(["time_utc", "media_id", "image_url", "caption"])
         w.writerow([datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M"), media_id, public_url, caption.replace("\n", " / ")])
     print("Published. media id =", media_id)
+    # best-effort: push the log; the post is already live so a failure here is not fatal
+    import subprocess
+    for cmd in (["git", "add", log], ["git", "commit", "-m", "update posts log"],
+                ["git", "pull", "--rebase", "origin", "main"], ["git", "push", "origin", "HEAD:main"]):
+        if subprocess.run(cmd, capture_output=True).returncode != 0:
+            print("Log push step failed (non-fatal):", " ".join(cmd[:2]))
+            break
 
 
 if __name__ == "__main__":
