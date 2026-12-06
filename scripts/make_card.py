@@ -2,11 +2,14 @@
 """Render a 1080x1350 text card (JPEG) for Instagram.
 
 Usage: python scripts/make_card.py --text-file work/card.txt --out work/card.jpg [--style 0-4]
+A text file may hold several slides separated by a line containing only "---".
+One slide -> writes --out. Several slides -> writes card-1.jpg, card-2.jpg, ... next to --out (name = stem-N.ext).
 Needs Pillow and a CJK font (set FONT_PATH, or put NotoSansTC-Bold.otf/.ttf in fonts/).
 """
 import argparse
 import datetime
 import os
+import re
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
@@ -51,17 +54,8 @@ def wrap(draw, text, font, max_w):
     return lines
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--text-file", required=True)
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--style", type=int, default=-1)
-    a = ap.parse_args()
-
-    text = open(a.text_file, encoding="utf-8").read().strip()
-    style = a.style if a.style >= 0 else datetime.date.today().timetuple().tm_yday % len(STYLES)
+def render(text, style, fpath, index=0, total=1):
     top, bottom, fg = STYLES[style % len(STYLES)]
-
     img = Image.new("RGB", (W, H))
     px = ImageDraw.Draw(img)
     for y in range(H):
@@ -75,7 +69,6 @@ def main():
     img = Image.alpha_composite(img.convert("RGBA"), over).convert("RGB")
     d = ImageDraw.Draw(img)
 
-    fpath = find_font()
     box_w, box_h = 860, 830
     size = 72
     while size >= 30:
@@ -91,12 +84,34 @@ def main():
         d.text(((W - w) / 2, y0 + i * lh), line, font=font, fill=fg)
 
     small = ImageFont.truetype(fpath, 34)
+    if total > 1:
+        page = f"{index + 1} / {total}" + ("   \u5de6\u6ed1\u770b\u66f4\u591a" if index == 0 else "")
+        d.text(((W - d.textlength(page, font=small)) / 2, 150), page, font=small, fill=fg)
     mark = "dolphin_otis890520"
     d.text(((W - d.textlength(mark, font=small)) / 2, 1235), mark, font=small, fill=fg)
+    return img
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--text-file", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--style", type=int, default=-1)
+    a = ap.parse_args()
+
+    raw = open(a.text_file, encoding="utf-8").read().strip()
+    slides = [s.strip() for s in re.split(r"(?m)^\s*---\s*$", raw) if s.strip()]
+    if not 1 <= len(slides) <= 10:
+        sys.exit("Need 1 to 10 slides")
+    style = a.style if a.style >= 0 else datetime.date.today().timetuple().tm_yday % len(STYLES)
+    fpath = find_font()
 
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    img.save(a.out, "JPEG", quality=92)
-    print("OK", a.out)
+    stem, ext = os.path.splitext(a.out)
+    for i, s in enumerate(slides):
+        path = a.out if len(slides) == 1 else f"{stem}-{i + 1}{ext}"
+        render(s, style, fpath, i, len(slides)).save(path, "JPEG", quality=92)
+        print("OK", path)
 
 
 if __name__ == "__main__":
